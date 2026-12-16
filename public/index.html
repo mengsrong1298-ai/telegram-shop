@@ -1,0 +1,66 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Shop</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:var(--tg-theme-bg-color,#fff);--tx:var(--tg-theme-text-color,#111);--hint:var(--tg-theme-hint-color,#888);--btn:var(--tg-theme-button-color,#2481cc);--btx:var(--tg-theme-button-text-color,#fff);--card:var(--tg-theme-secondary-bg-color,#f2f2f7)}
+*{box-sizing:border-box}body{margin:0;padding:12px 12px 90px;background:var(--bg);color:var(--tx);font:16px system-ui,sans-serif}
+h2{margin:4px 0 12px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.card{background:var(--card);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+.card img{width:100%;aspect-ratio:1;object-fit:cover;background:#ccc}.card div{padding:8px 10px}
+.price{font-weight:700}.hint{color:var(--hint);font-size:13px}
+button{background:var(--btn);color:var(--btx);border:0;border-radius:10px;padding:10px 14px;font-size:15px}
+.card button{margin:0 10px 10px}.del{background:#d33;margin-top:6px!important}
+input,textarea,select{width:100%;padding:10px;margin:6px 0;border-radius:10px;border:1px solid var(--hint);background:var(--bg);color:var(--tx);font-size:16px}
+.bar{position:fixed;left:0;right:0;bottom:0;padding:12px;background:var(--bg)}.bar button{width:100%;padding:14px}
+.row{display:flex;justify-content:space-between;align-items:center;padding:8px 0}
+.tabs{display:flex;gap:8px;margin-bottom:10px}.hide{display:none}
+</style></head><body>
+<div class="tabs"><button id="tShop">Shop</button><button id="tAdmin" class="hide">Add product</button></div>
+<div id="shop"><h2>Our products</h2><div class="grid" id="grid"></div></div>
+<div id="cart" class="hide"><h2>Your cart</h2><div id="lines"></div>
+<input id="phone" placeholder="Phone number" inputmode="tel">
+<textarea id="addr" rows="2" placeholder="Delivery address"></textarea>
+<select id="pay"><option>Bank transfer</option><option>Cash on delivery</option></select>
+<p class="hint" id="payinfo"></p></div>
+<div id="admin" class="hide"><h2>Add a product</h2>
+<input id="aName" placeholder="Name"><input id="aPrice" placeholder="Price (USD)" inputmode="decimal">
+<input id="aImg" placeholder="Image URL (https://...)"><textarea id="aDesc" rows="2" placeholder="Description"></textarea>
+<button id="aSave">Save product</button></div>
+<div class="bar"><button id="main">View cart</button></div>
+<script>
+const tg=Telegram.WebApp;tg.ready();tg.expand();
+const $=id=>document.getElementById(id);
+const api=async(path,method="GET",body)=>{const r=await fetch(path,{method,headers:{"Content-Type":"application/json",Authorization:"tma "+tg.initData},body:body&&JSON.stringify(body)});const j=await r.json();if(!r.ok)throw new Error(j.error);return j};
+let products=[],cart={},me={},view="shop";
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const total=()=>Object.entries(cart).reduce((s,[id,q])=>s+q*(products.find(p=>p.id===id)?.price||0),0);
+const count=()=>Object.values(cart).reduce((a,b)=>a+b,0);
+function show(v){view=v;["shop","cart","admin"].forEach(x=>$(x).classList.toggle("hide",x!==v));render()}
+function render(){
+ $("grid").innerHTML=products.map(p=>`<div class="card">${p.image?`<img src="${esc(p.image)}" alt="">`:""}<div><b>${esc(p.name)}</b><div class="hint">${esc(p.description)}</div><div class="price">$${p.price.toFixed(2)}</div></div><button data-add="${p.id}">Add${cart[p.id]?` (${cart[p.id]})`:""}</button>${me.isOwner?`<button class="del" data-del="${p.id}">Delete</button>`:""}</div>`).join("")||'<p class="hint">No products yet.</p>';
+ $("lines").innerHTML=Object.entries(cart).map(([id,q])=>{const p=products.find(x=>x.id===id);return p?`<div class="row"><span>${esc(p.name)} × ${q}</span><span>$${(p.price*q).toFixed(2)} <button data-rm="${id}">−</button></span></div>`:""}).join("")||'<p class="hint">Cart is empty.</p>';
+ $("payinfo").textContent=$("pay").value==="Bank transfer"?"Payment details: "+(me.payInfo||""):"";
+ $("main").textContent=view==="cart"?`Place order · $${total().toFixed(2)}`:`View cart (${count()}) · $${total().toFixed(2)}`;
+ $("main").classList.toggle("hide",view==="admin");
+}
+document.addEventListener("click",async e=>{
+ const d=e.target.dataset;
+ if(d.add){cart[d.add]=(cart[d.add]||0)+1;tg.HapticFeedback.impactOccurred("light");render()}
+ if(d.rm){cart[d.rm]--;if(cart[d.rm]<=0)delete cart[d.rm];render()}
+ if(d.del&&confirm("Delete this product?")){await api("/api/products/"+d.del,"DELETE");products=await api("/api/products");render()}
+});
+$("pay").onchange=render;$("tShop").onclick=()=>show("shop");$("tAdmin").onclick=()=>show("admin");
+$("main").onclick=async()=>{
+ if(view!=="cart"){if(!count())return tg.showAlert("Add something first");return show("cart")}
+ if(!$("phone").value||!$("addr").value)return tg.showAlert("Please enter phone and address");
+ try{const r=await api("/api/orders","POST",{items:Object.entries(cart).map(([id,qty])=>({id,qty})),phone:$("phone").value,address:$("addr").value,payment:$("pay").value});
+  cart={};tg.showAlert(`Order #${r.id} placed! Check your Telegram messages.`,()=>show("shop"))}catch(err){tg.showAlert(err.message)}
+};
+$("aSave").onclick=async()=>{
+ try{await api("/api/products","POST",{name:$("aName").value,price:$("aPrice").value,image:$("aImg").value,description:$("aDesc").value});
+  ["aName","aPrice","aImg","aDesc"].forEach(i=>$(i).value="");products=await api("/api/products");show("shop")}catch(err){tg.showAlert(err.message)}
+};
+(async()=>{try{me=await api("/api/me");products=await api("/api/products");if(me.isOwner)$("tAdmin").classList.remove("hide")}catch(e){document.body.innerHTML="<p>Please open this app from Telegram.</p>"}render()})();
+</script></body></html>
